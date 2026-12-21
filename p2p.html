@@ -687,9 +687,9 @@
 
       try {
         const [{ initializeApp, getApps }, authMod, dbMod] = await Promise.all([
-          import("https://cdnjs.cloudflare.com/ajax/libs/firebase/13.5.1/firebase-app.js"),
-          import("https://cdnjs.cloudflare.com/ajax/libs/firebase/13.5.1/firebase-auth.js"),
-          import("https://cdnjs.cloudflare.com/ajax/libs/firebase/13.5.1/firebase-database.js")
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js"),
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js")
         ]);
 
         const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
@@ -722,10 +722,10 @@
         dbMod.onValue(
           dbMod.ref(db, "config/bep20DepositAddress"),
           (snap) => {
-            if (snap.val()) addrEl.value = snap.val();
+            addrEl.value = snap.val() || "Connected — set config/bep20DepositAddress";
           },
           (err) => {
-            console.warn("config read:", err.message);
+            addrEl.value = `DB read error: ${err.code || err.message}`;
           }
         );
 
@@ -737,7 +737,6 @@
           if (typeof unsubOrders === "function") unsubOrders();
 
           if (!user) {
-            addrEl.value = "Sign in to load live BEP-20 address";
             byId("userBalance").textContent = "0.00 USDT";
             renderOrders(localOrders);
             return;
@@ -770,7 +769,7 @@
         });
       } catch (err) {
         console.error("Firebase init failed:", err);
-        addrEl.value = "Firebase init error — check console";
+        addrEl.value = `Init failed: ${err.message || err}`;
       }
     }
 

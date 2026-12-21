@@ -148,6 +148,10 @@
       cursor: pointer;
       font-size: 12px;
     }
+    .btn-yellow:disabled, .btn-outline:disabled, .trade-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
     .status-msg { font-size: 12px; margin-top: 8px; color: var(--muted); }
 
     .offers-list { display: grid; gap: 12px; }
@@ -355,8 +359,8 @@
     };
 
     const BASE_RATES_INR = { USDT: 92.34, BTC: 8250000, ETH: 285000 };
-    const BUY_MULTIPLIER = 1.10;   // Hidden +10% on buy
-    const SELL_MULTIPLIER = 0.97;  // Hidden -3% on sell
+    const BUY_MULTIPLIER = 1.10;
+    const SELL_MULTIPLIER = 0.97;
     const getEffectiveRate = (asset, side) =>
       (BASE_RATES_INR[asset] || 92.34) * (side === "buy" ? BUY_MULTIPLIER : SELL_MULTIPLIER);
 
@@ -372,16 +376,20 @@
     let db = null;
     let fbUpdate = null;
     let fbRef = null;
+    let unsubBalance = null;
+    let unsubOrders = null;
     let currentSide = "buy";
     let currentAsset = "USDT";
     let currentFilter = "ALL";
     let selectedOffer = null;
     let timerInterval = null;
     let localOrders = [];
+    let isSubmittingOrder = false;
 
     const byId = (id) => document.getElementById(id);
 
     async function apiPost(path, payload) {
+      if (!currentUser) throw new Error("Please sign in first.");
       const token = await currentUser.getIdToken();
       const res = await fetch(`${BACKEND_URL}${path}`, {
         method: "POST",
@@ -392,14 +400,12 @@
         body: JSON.stringify(payload)
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Request failed");
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
       return data;
     }
 
     function renderOffers() {
       const list = byId("offersList");
-      if (!list) return;
-
       const filtered = OFFERS.filter((o) =>
         o.asset === currentAsset &&
         (currentFilter === "ALL" || o.payments.includes(currentFilter))
@@ -431,9 +437,12 @@
       });
     }
 
-    function renderOrders(orders) {
+    function renderOrders(orders, notice = "") {
       const el = byId("ordersList");
-      if (!el) return;
+      if (notice) {
+        el.innerHTML = `<div class="status-msg">${notice}</div>`;
+        return;
+      }
       if (!orders.length) {
         el.innerHTML = `<div class="status-msg">No orders yet. Place a trade above.</div>`;
         return;
@@ -457,28 +466,36 @@
 
       el.querySelectorAll("[data-mark-paid]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          if (db && currentUser && fbUpdate && fbRef) {
-            await fbUpdate(fbRef(db, `p2p_orders/${btn.dataset.markPaid}`), { status: "PAID_PENDING_RELEASE" });
-          } else {
-            const target = localOrders.find((o) => o.id === btn.dataset.markPaid);
-            if (target) target.status = "PAID_PENDING_RELEASE";
-            renderOrders(localOrders);
+          btn.disabled = true;
+          try {
+            if (db && currentUser && fbUpdate && fbRef) {
+              await fbUpdate(fbRef(db, `p2p_orders/${btn.dataset.markPaid}`), { status: "PAID_PENDING_RELEASE" });
+            } else {
+              const target = localOrders.find((o) => o.id === btn.dataset.markPaid);
+              if (target) target.status = "PAID_PENDING_RELEASE";
+              renderOrders(localOrders);
+            }
+          } catch (err) {
+            btn.disabled = false;
+            alert(err.message || "Could not update order");
           }
         });
       });
 
       el.querySelectorAll("[data-cancel]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          if (db && currentUser) {
-            try {
+          btn.disabled = true;
+          try {
+            if (db && currentUser) {
               await apiPost("/api/p2p/cancel", { orderId: btn.dataset.cancel });
-            } catch (err) {
-              alert(err.message);
+            } else {
+              const target = localOrders.find((o) => o.id === btn.dataset.cancel);
+              if (target) target.status = "CANCELLED";
+              renderOrders(localOrders);
             }
-          } else {
-            const target = localOrders.find((o) => o.id === btn.dataset.cancel);
-            if (target) target.status = "CANCELLED";
-            renderOrders(localOrders);
+          } catch (err) {
+            btn.disabled = false;
+            alert(err.message || "Could not cancel order");
           }
         });
       });
@@ -498,6 +515,7 @@
       byId("orderPaymentMethod").innerHTML = offer.payments.map((p) => `<option value="${p}">${p}</option>`).join("");
 
       const confirmBtn = byId("confirmOrderBtn");
+      confirmBtn.disabled = false;
       confirmBtn.className = `trade-btn ${currentSide}`;
       confirmBtn.style.width = "100%";
       confirmBtn.textContent = currentSide === "buy" ? "Place Buy Order" : "Place Sell Order & Lock Escrow";
@@ -526,15 +544,19 @@
       });
 
       byId("confirmOrderBtn").addEventListener("click", async () => {
-        if (!selectedOffer) return;
+        if (!selectedOffer || isSubmittingOrder) return;
         const val = Number(byId("orderAmountInput").value || 0);
         if (val <= 0) return alert("Enter a valid amount.");
+
+        const confirmBtn = byId("confirmOrderBtn");
+        isSubmittingOrder = true;
+        confirmBtn.disabled = true;
 
         const rate = getEffectiveRate(selectedOffer.asset, currentSide);
         const paymentMethod = byId("orderPaymentMethod").value || "UPI";
 
-        if (db && currentUser) {
-          try {
+        try {
+          if (db && currentUser) {
             if (currentSide === "sell") {
               await apiPost("/api/p2p/create-sell-order", {
                 asset: selectedOffer.asset,
@@ -559,29 +581,32 @@
                 createdAt: Date.now()
               });
             }
-          } catch (err) {
-            return alert(err.message || "Order failed");
+          } else {
+            localOrders.unshift({
+              id: `local_${Date.now()}`,
+              uid: "demo",
+              side: currentSide,
+              asset: selectedOffer.asset,
+              merchantId: selectedOffer.id,
+              merchantName: selectedOffer.name,
+              rate,
+              fiatAmount: currentSide === "buy" ? val : val * rate,
+              cryptoAmount: currentSide === "buy" ? val / rate : val,
+              paymentMethod,
+              status: "ESCROW_LOCKED",
+              createdAt: Date.now()
+            });
+            renderOrders(localOrders);
           }
-        } else {
-          localOrders.unshift({
-            id: `local_${Date.now()}`,
-            uid: "demo",
-            side: currentSide,
-            asset: selectedOffer.asset,
-            merchantId: selectedOffer.id,
-            merchantName: selectedOffer.name,
-            rate,
-            fiatAmount: currentSide === "buy" ? val : val * rate,
-            cryptoAmount: currentSide === "buy" ? val / rate : val,
-            paymentMethod,
-            status: "ESCROW_LOCKED",
-            createdAt: Date.now()
-          });
-          renderOrders(localOrders);
-        }
 
-        byId("orderModal").classList.remove("open");
-        clearInterval(timerInterval);
+          byId("orderModal").classList.remove("open");
+          clearInterval(timerInterval);
+        } catch (err) {
+          alert(err.message || "Order failed");
+        } finally {
+          isSubmittingOrder = false;
+          confirmBtn.disabled = false;
+        }
       });
 
       byId("closeModalBtn").addEventListener("click", () => {
@@ -608,6 +633,7 @@
       });
 
       byId("verifyDepositBtn").addEventListener("click", async () => {
+        const btn = byId("verifyDepositBtn");
         const statusEl = byId("depositStatus");
         const txHash = (byId("txHashInput").value || "").trim();
         if (!/^0x[a-fA-F0-9]{64}$/.test(txHash)) {
@@ -618,12 +644,16 @@
           statusEl.textContent = "Sign in first to verify on-chain deposits.";
           return;
         }
+        btn.disabled = true;
         statusEl.textContent = "Verifying transaction on BSC...";
         try {
           const result = await apiPost("/api/crypto/verify-deposit", { txHash });
           statusEl.textContent = `Verified! Credited ${result.creditedAmount || ""} USDT.`;
+          byId("txHashInput").value = "";
         } catch (err) {
           statusEl.textContent = err.message || "Verification failed.";
+        } finally {
+          btn.disabled = false;
         }
       });
 
@@ -689,31 +719,54 @@
           }
         });
 
+        dbMod.onValue(
+          dbMod.ref(db, "config/bep20DepositAddress"),
+          (snap) => {
+            if (snap.val()) addrEl.value = snap.val();
+          },
+          (err) => {
+            console.warn("config read:", err.message);
+          }
+        );
+
         authMod.onAuthStateChanged(auth, (user) => {
           currentUser = user;
           authBtn.textContent = user ? "Sign Out" : "Sign In";
 
+          if (typeof unsubBalance === "function") unsubBalance();
+          if (typeof unsubOrders === "function") unsubOrders();
+
           if (!user) {
             addrEl.value = "Sign in to load live BEP-20 address";
+            byId("userBalance").textContent = "0.00 USDT";
+            renderOrders(localOrders);
             return;
           }
 
-          dbMod.onValue(dbMod.ref(db, `users/${user.uid}/usdtBalance`), (snap) => {
-            byId("userBalance").textContent = `${Number(snap.val() || 0).toFixed(2)} USDT`;
-          });
+          unsubBalance = dbMod.onValue(
+            dbMod.ref(db, `users/${user.uid}/usdtBalance`),
+            (snap) => {
+              byId("userBalance").textContent = `${Number(snap.val() || 0).toFixed(2)} USDT`;
+            },
+            (err) => {
+              byId("depositStatus").textContent = `Wallet sync error: ${err.message}`;
+            }
+          );
 
-          dbMod.onValue(dbMod.ref(db, "p2p_orders"), (snap) => {
-            const data = snap.val() || {};
-            const myOrders = Object.entries(data)
-              .map(([id, o]) => ({ id, ...o }))
-              .filter((o) => o.uid === user.uid)
-              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-            renderOrders(myOrders);
-          });
-        });
-
-        dbMod.onValue(dbMod.ref(db, "config/bep20DepositAddress"), (snap) => {
-          if (snap.val()) addrEl.value = snap.val();
+          unsubOrders = dbMod.onValue(
+            dbMod.ref(db, "p2p_orders"),
+            (snap) => {
+              const data = snap.val() || {};
+              const myOrders = Object.entries(data)
+                .map(([id, o]) => ({ id, ...o }))
+                .filter((o) => o.uid === user.uid)
+                .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+              renderOrders(myOrders);
+            },
+            (err) => {
+              renderOrders([], `Orders read error: ${err.message}`);
+            }
+          );
         });
       } catch (err) {
         console.error("Firebase init failed:", err);

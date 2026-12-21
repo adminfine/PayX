@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Payx P2P — Trade USDT, BTC & ETH</title>
+  <style>
+    :root {
+      --bg: #0b0e11;
+      --surface: #181a20;
+      --surface-2: #1e2329;
+      --border: #2b3139;
+      --text: #eaecef;
+      --muted: #848e9c;
+      --yellow: #f0b90b;
+      --green: #0ecb81;
+      --red: #f6465d;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; padding-bottom: 60px; }
+
+    .header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; letter-spacing: 0.2px; }
+    .brand span { color: var(--yellow); }
+    .wallet-pill {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 20px;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .wallet-pill strong { color: var(--green); }
+
+    .container { max-width: 960px; margin: 0 auto; padding: 16px; }
+
+    .controls {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    .side-toggle {
+      display: flex;
+      background: var(--bg);
+      padding: 4px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .side-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 8px 20px;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .side-btn.active.buy { background: var(--green); color: #000; }
+    .side-btn.active.sell { background: var(--red); color: #fff; }
+
+    .tabs { display: flex; gap: 8px; }
+    .tab-btn {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 7px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active { border-color: var(--yellow); color: var(--yellow); }
+
+    select.filter-select {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+
+    .deposit-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+    .deposit-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .deposit-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .deposit-row input {
+      flex: 1;
+      min-width: 200px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    .btn-yellow {
+      background: var(--yellow);
+      color: #000;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .btn-outline {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .status-msg { font-size: 12px; margin-top: 8px; color: var(--muted); }
+
+    .offers-list { display: grid; gap: 12px; }
+    .offer-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .merchant-name { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+    .badge { font-size: 11px; background: rgba(240, 185, 11, 0.15); color: var(--yellow); padding: 2px 6px; border-radius: 4px; }
+    .merchant-stats { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .price-box .rate { font-size: 20px; font-weight: 700; }
+    .price-box .rate small { font-size: 12px; color: var(--muted); font-weight: 400; }
+    .meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .pay-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .pay-tag {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: var(--surface-2);
+      border-left: 3px solid var(--yellow);
+    }
+    .trade-btn {
+      border: none;
+      padding: 10px 22px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      min-width: 120px;
+    }
+    .trade-btn.buy { background: var(--green); color: #000; }
+    .trade-btn.sell { background: var(--red); color: #fff; }
+
+    .section-title { font-size: 15px; font-weight: 700; margin: 22px 0 10px; }
+    .order-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+    .order-status { font-weight: 700; padding: 3px 8px; border-radius: 4px; font-size: 11px; }
+    .st-ESCROW_LOCKED { background: rgba(240, 185, 11, 0.15); color: var(--yellow); }
+    .st-PAID_PENDING_RELEASE { background: rgba(14, 203, 129, 0.15); color: var(--green); }
+    .st-COMPLETED { background: rgba(14, 203, 129, 0.25); color: var(--green); }
+    .st-CANCELLED { background: rgba(246, 70, 93, 0.15); color: var(--red); }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.75);
+      display: none;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+      z-index: 100;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      width: 100%;
+      max-width: 440px;
+      padding: 20px;
+    }
+    .modal h3 { margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .close-btn { background: none; border: none; color: var(--muted); font-size: 20px; cursor: pointer; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .field input, .field select {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .summary-box {
+      background: var(--surface-2);
+      border-radius: 8px;
+      padding: 12px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: grid;
+      gap: 6px;
+    }
+    .summary-row { display: flex; justify-content: space-between; }
+    .timer { color: var(--yellow); font-weight: 700; }
+  </style>
+</head>
+<body>
+
+  <header class="header">
+    <div class="brand">Payx <span>P2P</span></div>
+    <div class="wallet-pill">
+      <span>Wallet:</span>
+      <strong id="userBalance">0.00 USDT</strong>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="deposit-box">
+      <div class="deposit-header">
+        <span>USDT Deposit (BEP-20 / BSC Network)</span>
+        <button type="button" class="btn-outline" id="copyAddrBtn">Copy Address</button>
+      </div>
+      <div class="deposit-row" style="margin-bottom: 8px;">
+        <input type="text" id="bep20Address" readonly value="Demo mode — add Firebase config for live address" />
+      </div>
+      <div class="deposit-row">
+        <input type="text" id="txHashInput" placeholder="Paste BEP-20 TxHash (0x...) after sending USDT" />
+        <button type="button" class="btn-yellow" id="verifyDepositBtn">Verify Deposit</button>
+      </div>
+      <div class="status-msg" id="depositStatus">Deposits are verified on-chain via BSC before crediting your Payx balance.</div>
+    </section>
+
+    <section class="controls">
+      <div class="side-toggle">
+        <button type="button" class="side-btn active buy" data-side="buy">Buy</button>
+        <button type="button" class="side-btn sell" data-side="sell">Sell</button>
+      </div>
+
+      <div class="tabs">
+        <button type="button" class="tab-btn active" data-asset="USDT">USDT</button>
+        <button type="button" class="tab-btn" data-asset="BTC">BTC</button>
+        <button type="button" class="tab-btn" data-asset="ETH">ETH</button>
+      </div>
+
+      <select class="filter-select" id="paymentFilter">
+        <option value="ALL">All Payments</option>
+        <option value="UPI">UPI</option>
+        <option value="IMPS">IMPS</option>
+        <option value="Bank Transfer">Bank Transfer</option>
+      </select>
+    </section>
+
+    <section class="offers-list" id="offersList"></section>
+
+    <div class="section-title">My Active & Recent Payx Orders</div>
+    <section id="ordersList">
+      <div class="status-msg">No orders yet. Place a trade above.</div>
+    </section>
+  </main>
+
+  <div class="modal-backdrop" id="orderModal">
+    <div class="modal">
+      <h3>
+        <span id="modalTitle">Buy USDT</span>
+        <button type="button" class="close-btn" id="closeModalBtn">&times;</button>
+      </h3>
+      <div class="summary-box">
+        <div class="summary-row"><span>Merchant</span><strong id="mMerchant">—</strong></div>
+        <div class="summary-row"><span>Price</span><strong id="mRate">₹0.00</strong></div>
+        <div class="summary-row"><span>Escrow Timer</span><span class="timer" id="mTimer">15:00</span></div>
+      </div>
+
+      <div class="field">
+        <label id="amountLabel">I want to pay (INR)</label>
+        <input type="number" id="orderAmountInput" placeholder="Enter amount" min="1" step="any" />
+      </div>
+
+      <div class="field">
+        <label>Payment Method</label>
+        <select id="orderPaymentMethod"></select>
+      </div>
+
+      <div class="summary-box">
+        <div class="summary-row">
+          <span id="receiveLabel">I will receive</span>
+          <strong id="mReceive" style="color: var(--green);">0.0000 USDT</strong>
+        </div>
+      </div>
+
+      <button type="button" class="trade-btn buy" id="confirmOrderBtn" style="width: 100%;">Place Order & Lock Escrow</button>
+    </div>
+  </div>
+
+  <script type="module">
+    const BACKEND_URL = "https://your-render-backend.onrender.com";
+    const firebaseConfig = {
+      apiKey: "YOUR_FIREBASE_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    const BASE_RATES_INR = { USDT: 92.34, BTC: 8250000, ETH: 285000 };
+    const BUY_MULTIPLIER = 1.10;   // Hidden +10% on buy
+    const SELL_MULTIPLIER = 0.97;  // Hidden -3% on sell
+    const getEffectiveRate = (asset, side) =>
+      (BASE_RATES_INR[asset] || 92.34) * (side === "buy" ? BUY_MULTIPLIER : SELL_MULTIPLIER);
+
+    const OFFERS = [
+      { id: "m1", name: "NovaVault", orders: 1420, rate: 99.4, asset: "USDT", available: 5200, min: 500, max: 150000, payments: ["UPI", "IMPS"] },
+      { id: "m2", name: "BharatDesk", orders: 890, rate: 98.1, asset: "USDT", available: 3100, min: 1000, max: 100000, payments: ["UPI", "Bank Transfer"] },
+      { id: "m3", name: "SwiftChain", orders: 2150, rate: 99.7, asset: "USDT", available: 8400, min: 2000, max: 250000, payments: ["IMPS", "Bank Transfer"] },
+      { id: "m4", name: "ApexCrypto", orders: 640, rate: 97.5, asset: "BTC", available: 0.45, min: 5000, max: 500000, payments: ["IMPS", "Bank Transfer"] },
+      { id: "m5", name: "EtherHub", orders: 510, rate: 98.2, asset: "ETH", available: 4.2, min: 2000, max: 200000, payments: ["UPI", "IMPS"] }
+    ];
+
+    let currentUser = null;
+    let db = null;
+    let fbUpdate = null;
+    let fbRef = null;
+    let currentSide = "buy";
+    let currentAsset = "USDT";
+    let currentFilter = "ALL";
+    let selectedOffer = null;
+    let timerInterval = null;
+    let localOrders = [];
+
+    const byId = (id) => document.getElementById(id);
+
+    function renderOffers() {
+      const list = byId("offersList");
+      if (!list) return;
+
+      const filtered = OFFERS.filter((o) =>
+        o.asset === currentAsset &&
+        (currentFilter === "ALL" || o.payments.includes(currentFilter))
+      );
+      const finalRate = getEffectiveRate(currentAsset, currentSide);
+
+      list.innerHTML = filtered.map((o) => `
+        <div class="offer-card">
+          <div>
+            <div class="merchant-name">${o.name} <span class="badge">Verified</span></div>
+            <div class="merchant-stats">${o.orders} orders • ${o.rate}% completion</div>
+            <div class="pay-tags">${o.payments.map((p) => `<span class="pay-tag">${p}</span>`).join("")}</div>
+          </div>
+          <div class="price-box">
+            <div class="rate">₹${finalRate.toLocaleString("en-IN", { maximumFractionDigits: 2 })} <small>/ ${o.asset}</small></div>
+            <div class="meta">Available: ${o.available} ${o.asset} • Limit: ₹${o.min.toLocaleString("en-IN")} – ₹${o.max.toLocaleString("en-IN")}</div>
+          </div>
+          <button type="button" class="trade-btn ${currentSide}" data-offer-id="${o.id}">
+            ${currentSide === "buy" ? "Buy" : "Sell"} ${o.asset}
+          </button>
+        </div>
+      `).join("");
+
+      list.querySelectorAll(".trade-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const offer = OFFERS.find((x) => x.id === btn.dataset.offerId);
+          if (offer) openOrderModal(offer);
+        });
+      });
+    }
+
+    function renderOrders(orders) {
+      const el = byId("ordersList");
+      if (!el) return;
+      if (!orders.length) {
+        el.innerHTML = `<div class="status-msg">No orders yet. Place a trade above.</div>`;
+        return;
+      }
+
+      el.innerHTML = orders.map((o) => `
+        <div class="order-item">
+          <div>
+            <strong>${String(o.side || "").toUpperCase()} ${Number(o.cryptoAmount || 0).toFixed(4)} ${o.asset}</strong>
+            <div class="status-msg" style="margin-top:2px;">
+              Total: ₹${Number(o.fiatAmount || 0).toFixed(2)} • ${o.paymentMethod} • ${o.merchantName}
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="order-status st-${o.status}">${String(o.status || "").replace(/_/g, " ")}</span>
+            ${o.status === "ESCROW_LOCKED" && o.side === "buy" ? `<button type="button" class="btn-outline" data-mark-paid="${o.id}">Mark Paid</button>` : ""}
+            ${o.status === "ESCROW_LOCKED" ? `<button type="button" class="btn-outline" data-cancel="${o.id}">Cancel</button>` : ""}
+          </div>
+        </div>
+      `).join("");
+
+      el.querySelectorAll("[data-mark-paid]").forEach((btn) => {
+        btn.addEventListener("click", () => updateOrderStatus(btn.dataset.markPaid, "PAID_PENDING_RELEASE"));
+      });
+      el.querySelectorAll("[data-cancel]").forEach((btn) => {
+        btn.addEventListener("click", () => updateOrderStatus(btn.dataset.cancel, "CANCELLED"));
+      });
+    }
+
+    function updateOrderStatus(id, status) {
+      if (db && currentUser && fbUpdate && fbRef) {
+        fbUpdate(fbRef(db, `p2p_orders/${id}`), { status });
+      } else {
+        const target = localOrders.find((o) => o.id === id);
+        if (target) target.status = status;
+        renderOrders(localOrders);
+      }
+    }
+
+    function openOrderModal(offer) {
+      selectedOffer = offer;
+      const rate = getEffectiveRate(offer.asset, currentSide);
+
+      if (byId("modalTitle")) byId("modalTitle").textContent = `${currentSide === "buy" ? "Buy" : "Sell"} ${offer.asset}`;
+      if (byId("mMerchant")) byId("mMerchant").textContent = offer.name;
+      if (byId("mRate")) byId("mRate").textContent = `₹${rate.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+      if (byId("amountLabel")) byId("amountLabel").textContent = currentSide === "buy" ? "I want to pay (INR)" : `I want to sell (${offer.asset})`;
+      if (byId("receiveLabel")) byId("receiveLabel").textContent = currentSide === "buy" ? "I will receive" : "I will receive (INR)";
+      if (byId("orderAmountInput")) byId("orderAmountInput").value = "";
+      if (byId("mReceive")) byId("mReceive").textContent = currentSide === "buy" ? `0.0000 ${offer.asset}` : "₹0.00";
+
+      const pmSelect = byId("orderPaymentMethod");
+      if (pmSelect) pmSelect.innerHTML = offer.payments.map((p) => `<option value="${p}">${p}</option>`).join("");
+
+      const confirmBtn = byId("confirmOrderBtn");
+      if (confirmBtn) {
+        confirmBtn.className = `trade-btn ${currentSide}`;
+        confirmBtn.style.width = "100%";
+        confirmBtn.textContent = currentSide === "buy" ? "Place Buy Order" : "Place Sell Order & Lock Escrow";
+      }
+
+      clearInterval(timerInterval);
+      let left = 15 * 60;
+      const timerEl = byId("mTimer");
+      const tick = () => {
+        if (timerEl) {
+          timerEl.textContent = `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
+        }
+        if (left-- <= 0) clearInterval(timerInterval);
+      };
+      tick();
+      timerInterval = setInterval(tick, 1000);
+
+      byId("orderModal")?.classList.add("open");
+    }
+
+    function bindEvents() {
+      byId("orderAmountInput")?.addEventListener("input", (e) => {
+        if (!selectedOffer) return;
+        const val = Number(e.target.value || 0);
+        const rate = getEffectiveRate(selectedOffer.asset, currentSide);
+        const receiveEl = byId("mReceive");
+        if (!receiveEl) return;
+        receiveEl.textContent = currentSide === "buy"
+          ? `${(val / rate).toFixed(4)} ${selectedOffer.asset}`
+          : `₹${(val * rate).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+      });
+
+      byId("confirmOrderBtn")?.addEventListener("click", async () => {
+        if (!selectedOffer) return;
+        const val = Number(byId("orderAmountInput")?.value || 0);
+        if (val <= 0) return alert("Enter a valid amount.");
+
+        const rate = getEffectiveRate(selectedOffer.asset, currentSide);
+        const orderData = {
+          uid: currentUser ? currentUser.uid : "demo",
+          side: currentSide,
+          asset: selectedOffer.asset,
+          merchantId: selectedOffer.id,
+          merchantName: selectedOffer.name,
+          rate,
+          fiatAmount: currentSide === "buy" ? val : val * rate,
+          cryptoAmount: currentSide === "buy" ? val / rate : val,
+          paymentMethod: byId("orderPaymentMethod")?.value || "UPI",
+          status: "ESCROW_LOCKED",
+          createdAt: Date.now()
+        };
+
+        if (db && currentUser && window.__fbOrderWriter) {
+          await window.__fbOrderWriter(orderData);
+        } else {
+          localOrders.unshift({ id: `local_${Date.now()}`, ...orderData });
+          renderOrders(localOrders);
+        }
+
+        byId("orderModal")?.classList.remove("open");
+        clearInterval(timerInterval);
+      });
+
+      byId("closeModalBtn")?.addEventListener("click", () => {
+        byId("orderModal")?.classList.remove("open");
+        clearInterval(timerInterval);
+      });
+
+      byId("copyAddrBtn")?.addEventListener("click", () => {
+        const input = byId("bep20Address");
+        const status = byId("depositStatus");
+        if (!input) return;
+        const text = input.value;
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(() => {
+            if (status) status.textContent = "Address copied to clipboard.";
+          }).catch(() => {
+            input.select();
+            document.execCommand("copy");
+            if (status) status.textContent = "Address copied.";
+          });
+        } else {
+          input.select();
+          document.execCommand("copy");
+          if (status) status.textContent = "Address copied.";
+        }
+      });
+
+      byId("verifyDepositBtn")?.addEventListener("click", async () => {
+        const statusEl = byId("depositStatus");
+        const txHash = (byId("txHashInput")?.value || "").trim();
+        if (!txHash.startsWith("0x") || txHash.length < 20) {
+          if (statusEl) statusEl.textContent = "Enter a valid BEP-20 transaction hash starting with 0x.";
+          return;
+        }
+        if (!currentUser) {
+          if (statusEl) statusEl.textContent = "Demo mode: connect Firebase & sign in to verify on-chain deposits.";
+          return;
+        }
+        if (statusEl) statusEl.textContent = "Verifying transaction on BSC...";
+        try {
+          const idToken = await currentUser.getIdToken();
+          const res = await fetch(`${BACKEND_URL}/api/crypto/verify-deposit`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${idToken}` },
+            body: JSON.stringify({ txHash })
+          });
+          const result = await res.json();
+          if (statusEl) {
+            statusEl.textContent = res.ok
+              ? `Verified! Credited ${result.creditedAmount || ""} USDT.`
+              : (result.error || "Verification failed.");
+          }
+        } catch {
+          if (statusEl) statusEl.textContent = "Could not reach verification server.";
+        }
+      });
+
+      document.querySelectorAll(".side-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".side-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          currentSide = btn.dataset.side || "buy";
+          renderOffers();
+        });
+      });
+
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          currentAsset = btn.dataset.asset || "USDT";
+          renderOffers();
+        });
+      });
+
+      byId("paymentFilter")?.addEventListener("change", (e) => {
+        currentFilter = e.target.value;
+        renderOffers();
+      });
+    }
+
+    async function initFirebaseIfConfigured() {
+      const configured = firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR_");
+      if (!configured) return;
+
+      try {
+        const [{ initializeApp }, { getAuth, onAuthStateChanged }, dbMod] = await Promise.all([
+          import("https://cdnjs.cloudflare.com/ajax/libs/firebase/13.5.1/firebase-app.js"),
+          import("https://cdnjs.cloudflare.com/ajax/libs/firebase/13.5.1/firebase-auth.js"),
+          import("https://cdnjs.cloudflare.com/ajax/libs/firebase/13.5.1/firebase-database.js")
+        ]);
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        db = dbMod.getDatabase(app);
+        fbRef = dbMod.ref;
+        fbUpdate = dbMod.update;
+
+        window.__fbOrderWriter = async (orderData) => {
+          const orderRef = dbMod.push(dbMod.ref(db, "p2p_orders"));
+          await dbMod.set(orderRef, { ...orderData, createdAt: dbMod.serverTimestamp() });
+        };
+
+        onAuthStateChanged(auth, (user) => {
+          currentUser = user;
+          if (!user) return;
+          dbMod.onValue(dbMod.ref(db, `users/${user.uid}/usdtBalance`), (snap) => {
+            const balEl = byId("userBalance");
+            if (balEl) balEl.textContent = `${Number(snap.val() || 0).toFixed(2)} USDT`;
+          });
+          dbMod.onValue(dbMod.ref(db, "p2p_orders"), (snap) => {
+            const data = snap.val() || {};
+            const myOrders = Object.entries(data)
+              .map(([id, o]) => ({ id, ...o }))
+              .filter((o) => o.uid === user.uid)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            renderOrders(myOrders);
+          });
+        });
+
+        dbMod.onValue(dbMod.ref(db, "config/bep20DepositAddress"), (snap) => {
+          const addrEl = byId("bep20Address");
+          if (addrEl) addrEl.value = snap.val() || "Not configured in Firebase";
+        });
+      } catch (err) {
+        console.error("Firebase init skipped:", err);
+      }
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      bindEvents();
+      renderOffers();
+      initFirebaseIfConfigured();
+    });
+  </script>
+</body>
+</html>

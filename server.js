@@ -10,19 +10,49 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Initialize Firebase Admin SDK
-const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
-  databaseURL: process.env.FIREBASE_DB_URL,
-});
-const db = admin.database();
+// =====================================================
+// Firebase Admin Initialization (Safe Env Parsing)
+// =====================================================
+function initFirebaseAdmin() {
+  if (admin.apps.length) return admin.database();
 
-// BSC (BEP-20) USDT Configuration
+  const rawServiceAccount = (process.env.FIREBASE_SERVICE_ACCOUNT || "").trim();
+  if (!rawServiceAccount) {
+    throw new Error("Missing FIREBASE_SERVICE_ACCOUNT environment variable");
+  }
+
+  const serviceAccount = JSON.parse(rawServiceAccount);
+  if (typeof serviceAccount.private_key === "string") {
+    serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, "\n");
+  }
+
+  const rawDbUrl = (process.env.FIREBASE_DB_URL || "").trim();
+  const normalizedDbUrl = rawDbUrl
+    .replace(/\/+$/, "")
+    .replace(/(\.firebaseio\.com|\.firebasedatabase\.app)\/.+$/, "$1");
+
+  if (!normalizedDbUrl) {
+    throw new Error("Missing FIREBASE_DB_URL environment variable");
+  }
+
+  admin.initializeApp({
+    credential: admin.credential.cert(serviceAccount),
+    databaseURL: normalizedDbUrl,
+  });
+
+  return admin.database();
+}
+
+const db = initFirebaseAdmin();
+
+// =====================================================
+// BSC (BEP-20) USDT & Admin Configuration
+// =====================================================
 const BSC_RPC_URL = process.env.BSC_RPC_URL || "https://bsc-dataseed.binance.org/";
 const provider = new ethers.JsonRpcProvider(BSC_RPC_URL);
 const USDT_BEP20_CONTRACT = "0x55d398326f99059fF775485246999027B3197955".toLowerCase();
-const DEPOSIT_ADDRESS = (process.env.BEP20_DEPOSIT_ADDRESS || "").toLowerCase();
+const DEPOSIT_ADDRESS = (process.env.BEP20_DEPOSIT_ADDRESS || "").trim().toLowerCase();
+
 const ADMIN_UIDS = new Set(
   (process.env.ADMIN_UIDS || "")
     .split(",")
@@ -34,18 +64,36 @@ const TRANSFER_IFACE = new ethers.Interface([
   "event Transfer(address indexed from, address indexed to, uint256 value)",
 ]);
 
+async function adjustUserBalance(uid, delta) {
+  const userRef = db.ref(`users/${uid}`);
+  const result = await userRef.transaction((current) => {
+    const data = current && typeof current === "object" ? current : {};
+    const prevUsdt = Number(data.usdtBalance ?? data.balance ?? 0);
+    const nextUsdt = prevUsdt + Number(delta);
+    if (nextUsdt < 0) return; // Abort if insufficient balance
+    return {
+      ...data,
+      usdtBalance: Number(nextUsdt.toFixed(6)),
+      balance: Number(nextUsdt.toFixed(6)),
+      updatedAt: admin.database.ServerValue.TIMESTAMP,
+    };
+  });
+  return result;
+}
+
 // =====================================================
-// Auth Middleware (Verifies Firebase ID Token)
+// Auth & Admin Middleware
 // =====================================================
 async function requireAuth(req, res, next) {
   const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
   if (!token) return res.status(401).json({ error: "Missing Authorization token" });
 
   try {
     req.user = await admin.auth().verifyIdToken(token);
     next();
   } catch (err) {
+    console.error("verifyIdToken failed:", err.message);
     return res.status(401).json({ error: "Invalid or expired token" });
   }
 }
@@ -57,8 +105,26 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-// Health check for Render
-app.get("/health", (_, res) => res.json({ status: "ok", service: "payx-p2p-backend" }));
+// =====================================================
+// Status & Health Routes
+// =====================================================
+app.get("/", (_, res) => {
+  res.json({
+    service: "payx-p2p-backend",
+    status: "running",
+    routes: [
+      "/health",
+      "/api/crypto/verify-deposit",
+      "/api/p2p/create-sell-order",
+      "/api/p2p/release",
+      "/api/p2p/cancel",
+    ],
+  });
+});
+
+app.get("/health", (_, res) => {
+  res.json({ status: "ok", service: "payx-p2p-backend" });
+});
 
 // =====================================================
 // 1. Verify BEP-20 USDT Deposit (txHash deduplication)
@@ -69,50 +135,45 @@ app.post("/api/crypto/verify-deposit", requireAuth, async (req, res) => {
     return res.status(400).json({ error: "Invalid BEP-20 transaction hash" });
   }
   if (!DEPOSIT_ADDRESS) {
-    return res.status(500).json({ error: "Deposit address not configured on server" });
+    return res.status(500).json({ error: "BEP20_DEPOSIT_ADDRESS not configured on server" });
   }
 
   const normalizedHash = txHash.trim().toLowerCase();
   const txLockRef = db.ref(`processed_txs/${normalizedHash}`);
 
   try {
-    // Check if txHash was already claimed
     const existing = await txLockRef.once("value");
     if (existing.exists()) {
       return res.status(409).json({ error: "Transaction already claimed" });
     }
 
-    // Fetch on-chain receipt from BSC
     const receipt = await provider.getTransactionReceipt(normalizedHash);
     if (!receipt || receipt.status !== 1) {
       return res.status(400).json({ error: "Transaction not found or failed on BSC" });
     }
 
-    // Find USDT BEP-20 Transfer log sent to our DEPOSIT_ADDRESS
     let creditedAmount = 0;
-    for (const log of receipt.logs) {
-      if (log.address.toLowerCase() !== USDT_BEP20_CONTRACT) continue;
+    for (const log of receipt.logs || []) {
+      if ((log.address || "").toLowerCase() !== USDT_BEP20_CONTRACT) continue;
       try {
         const parsed = TRANSFER_IFACE.parseLog(log);
         if (parsed && parsed.name === "Transfer") {
-          const to = parsed.args.to.toLowerCase();
+          const to = String(parsed.args.to || "").toLowerCase();
           if (to === DEPOSIT_ADDRESS) {
-            // BEP-20 USDT uses 18 decimals on BSC
             creditedAmount += Number(ethers.formatUnits(parsed.args.value, 18));
           }
         }
       } catch {
-        // Ignore unrelated logs
+        // Ignore non-matching logs
       }
     }
 
     if (creditedAmount <= 0) {
-      return res.status(400).json({ error: "No USDT transfer to the Payx deposit address found in this tx" });
+      return res.status(400).json({ error: "No USDT transfer to the Payx deposit address found" });
     }
 
-    // Atomically mark txHash as used
     const lockResult = await txLockRef.transaction((current) => {
-      if (current !== null) return; // Already claimed concurrently
+      if (current !== null) return;
       return {
         uid: req.user.uid,
         amount: creditedAmount,
@@ -125,11 +186,11 @@ app.post("/api/crypto/verify-deposit", requireAuth, async (req, res) => {
       return res.status(409).json({ error: "Transaction already claimed" });
     }
 
-    // Credit user balance atomically
-    const balRef = db.ref(`users/${req.user.uid}/usdtBalance`);
-    await balRef.transaction((bal) => Number(bal || 0) + creditedAmount);
+    const balResult = await adjustUserBalance(req.user.uid, creditedAmount);
+    if (!balResult.committed) {
+      return res.status(500).json({ error: "Failed to credit user wallet balance" });
+    }
 
-    // Record immutable transaction ledger entry
     await db.ref(`transactions/${req.user.uid}`).push({
       type: "DEPOSIT_BEP20",
       asset: "USDT",
@@ -153,20 +214,13 @@ app.post("/api/p2p/create-sell-order", requireAuth, async (req, res) => {
   const amount = Number(cryptoAmount);
   const unitRate = Number(rate);
 
-  if (!amount || amount <= 0 || !unitRate || unitRate <= 0) {
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(unitRate) || unitRate <= 0) {
     return res.status(400).json({ error: "Invalid order amount or rate" });
   }
 
   try {
-    // Atomically deduct from seller's usdtBalance into escrow
-    const balRef = db.ref(`users/${req.user.uid}/usdtBalance`);
-    const txResult = await balRef.transaction((bal) => {
-      const current = Number(bal || 0);
-      if (current < amount) return; // Abort if insufficient balance
-      return current - amount;
-    });
-
-    if (!txResult.committed) {
+    const balResult = await adjustUserBalance(req.user.uid, -amount);
+    if (!balResult.committed) {
       return res.status(400).json({ error: "Insufficient USDT balance to lock escrow" });
     }
 
@@ -179,7 +233,7 @@ app.post("/api/p2p/create-sell-order", requireAuth, async (req, res) => {
       merchantName: merchantName || "Payx Merchant",
       rate: unitRate,
       cryptoAmount: amount,
-      fiatAmount: amount * unitRate,
+      fiatAmount: Number((amount * unitRate).toFixed(2)),
       paymentMethod: paymentMethod || "UPI",
       status: "ESCROW_LOCKED",
       createdAt: admin.database.ServerValue.TIMESTAMP,
@@ -210,11 +264,8 @@ app.post("/api/p2p/release", requireAuth, requireAdmin, async (req, res) => {
       return res.status(400).json({ error: `Cannot release order in status: ${order.status}` });
     }
 
-    // If user bought USDT, credit their balance on release
     if (order.side === "buy") {
-      await db.ref(`users/${order.uid}/usdtBalance`).transaction(
-        (bal) => Number(bal || 0) + Number(order.cryptoAmount)
-      );
+      await adjustUserBalance(order.uid, Number(order.cryptoAmount || 0));
     }
 
     await orderRef.update({
@@ -226,7 +277,7 @@ app.post("/api/p2p/release", requireAuth, requireAdmin, async (req, res) => {
     await db.ref(`transactions/${order.uid}`).push({
       type: order.side === "buy" ? "P2P_BUY_RELEASE" : "P2P_SELL_COMPLETED",
       asset: order.asset,
-      amount: Number(order.cryptoAmount),
+      amount: Number(order.cryptoAmount || 0),
       orderId,
       createdAt: admin.database.ServerValue.TIMESTAMP,
     });
@@ -259,11 +310,8 @@ app.post("/api/p2p/cancel", requireAuth, async (req, res) => {
       return res.status(400).json({ error: "Only ESCROW_LOCKED orders can be cancelled" });
     }
 
-    // Refund locked USDT back to seller
     if (order.side === "sell") {
-      await db.ref(`users/${order.uid}/usdtBalance`).transaction(
-        (bal) => Number(bal || 0) + Number(order.cryptoAmount)
-      );
+      await adjustUserBalance(order.uid, Number(order.cryptoAmount || 0));
     }
 
     await orderRef.update({

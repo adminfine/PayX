@@ -27,12 +27,15 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
       position: sticky;
       top: 0;
       z-index: 50;
     }
-    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; letter-spacing: 0.2px; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; }
     .brand span { color: var(--yellow); }
+    .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .wallet-pill {
       background: var(--surface-2);
       border: 1px solid var(--border);
@@ -253,9 +256,12 @@
 
   <header class="header">
     <div class="brand">Payx <span>P2P</span></div>
-    <div class="wallet-pill">
-      <span>Wallet:</span>
-      <strong id="userBalance">0.00 USDT</strong>
+    <div class="header-right">
+      <div class="wallet-pill">
+        <span>Wallet:</span>
+        <strong id="userBalance">0.00 USDT</strong>
+      </div>
+      <button type="button" class="btn-outline" id="authBtn">Sign In</button>
     </div>
   </header>
 
@@ -266,7 +272,7 @@
         <button type="button" class="btn-outline" id="copyAddrBtn">Copy Address</button>
       </div>
       <div class="deposit-row" style="margin-bottom: 8px;">
-        <input type="text" id="bep20Address" readonly value="Demo mode — add Firebase config for live address" />
+        <input type="text" id="bep20Address" readonly value="Sign in to load live BEP-20 address" />
       </div>
       <div class="deposit-row">
         <input type="text" id="txHashInput" placeholder="Paste BEP-20 TxHash (0x...) after sending USDT" />
@@ -337,15 +343,15 @@
   </div>
 
   <script type="module">
-    const BACKEND_URL = "https://your-render-backend.onrender.com";
+    const BACKEND_URL = "https://payx-z322.onrender.com";
     const firebaseConfig = {
-        apiKey: "AIzaSyCHPHjbKZml15BkXKkFFKjvWuK3cvjwwTg",
-  authDomain: "payx-400d7.firebaseapp.com",
-  databaseURL: "https://payx-400d7-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "payx-400d7",
-  storageBucket: "payx-400d7.firebasestorage.app",
-  messagingSenderId: "422755397471",
-  appId: "1:422755397471:web:d9f4cbc61aa31c096f10ea"
+      apiKey: "AIzaSyCHPHjbKZml15BkXKkFFKjvWuK3cvjwwTg",
+      authDomain: "payx-400d7.firebaseapp.com",
+      databaseURL: "https://payx-400d7-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "payx-400d7",
+      storageBucket: "payx-400d7.firebasestorage.app",
+      messagingSenderId: "422755397471",
+      appId: "1:422755397471:web:d9f4cbc61aa31c096f10ea"
     };
 
     const BASE_RATES_INR = { USDT: 92.34, BTC: 8250000, ETH: 285000 };
@@ -374,6 +380,21 @@
     let localOrders = [];
 
     const byId = (id) => document.getElementById(id);
+
+    async function apiPost(path, payload) {
+      const token = await currentUser.getIdToken();
+      const res = await fetch(`${BACKEND_URL}${path}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      return data;
+    }
 
     function renderOffers() {
       const list = byId("offersList");
@@ -435,155 +456,174 @@
       `).join("");
 
       el.querySelectorAll("[data-mark-paid]").forEach((btn) => {
-        btn.addEventListener("click", () => updateOrderStatus(btn.dataset.markPaid, "PAID_PENDING_RELEASE"));
+        btn.addEventListener("click", async () => {
+          if (db && currentUser && fbUpdate && fbRef) {
+            await fbUpdate(fbRef(db, `p2p_orders/${btn.dataset.markPaid}`), { status: "PAID_PENDING_RELEASE" });
+          } else {
+            const target = localOrders.find((o) => o.id === btn.dataset.markPaid);
+            if (target) target.status = "PAID_PENDING_RELEASE";
+            renderOrders(localOrders);
+          }
+        });
       });
-      el.querySelectorAll("[data-cancel]").forEach((btn) => {
-        btn.addEventListener("click", () => updateOrderStatus(btn.dataset.cancel, "CANCELLED"));
-      });
-    }
 
-    function updateOrderStatus(id, status) {
-      if (db && currentUser && fbUpdate && fbRef) {
-        fbUpdate(fbRef(db, `p2p_orders/${id}`), { status });
-      } else {
-        const target = localOrders.find((o) => o.id === id);
-        if (target) target.status = status;
-        renderOrders(localOrders);
-      }
+      el.querySelectorAll("[data-cancel]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          if (db && currentUser) {
+            try {
+              await apiPost("/api/p2p/cancel", { orderId: btn.dataset.cancel });
+            } catch (err) {
+              alert(err.message);
+            }
+          } else {
+            const target = localOrders.find((o) => o.id === btn.dataset.cancel);
+            if (target) target.status = "CANCELLED";
+            renderOrders(localOrders);
+          }
+        });
+      });
     }
 
     function openOrderModal(offer) {
       selectedOffer = offer;
       const rate = getEffectiveRate(offer.asset, currentSide);
 
-      if (byId("modalTitle")) byId("modalTitle").textContent = `${currentSide === "buy" ? "Buy" : "Sell"} ${offer.asset}`;
-      if (byId("mMerchant")) byId("mMerchant").textContent = offer.name;
-      if (byId("mRate")) byId("mRate").textContent = `₹${rate.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-      if (byId("amountLabel")) byId("amountLabel").textContent = currentSide === "buy" ? "I want to pay (INR)" : `I want to sell (${offer.asset})`;
-      if (byId("receiveLabel")) byId("receiveLabel").textContent = currentSide === "buy" ? "I will receive" : "I will receive (INR)";
-      if (byId("orderAmountInput")) byId("orderAmountInput").value = "";
-      if (byId("mReceive")) byId("mReceive").textContent = currentSide === "buy" ? `0.0000 ${offer.asset}` : "₹0.00";
-
-      const pmSelect = byId("orderPaymentMethod");
-      if (pmSelect) pmSelect.innerHTML = offer.payments.map((p) => `<option value="${p}">${p}</option>`).join("");
+      byId("modalTitle").textContent = `${currentSide === "buy" ? "Buy" : "Sell"} ${offer.asset}`;
+      byId("mMerchant").textContent = offer.name;
+      byId("mRate").textContent = `₹${rate.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+      byId("amountLabel").textContent = currentSide === "buy" ? "I want to pay (INR)" : `I want to sell (${offer.asset})`;
+      byId("receiveLabel").textContent = currentSide === "buy" ? "I will receive" : "I will receive (INR)";
+      byId("orderAmountInput").value = "";
+      byId("mReceive").textContent = currentSide === "buy" ? `0.0000 ${offer.asset}` : "₹0.00";
+      byId("orderPaymentMethod").innerHTML = offer.payments.map((p) => `<option value="${p}">${p}</option>`).join("");
 
       const confirmBtn = byId("confirmOrderBtn");
-      if (confirmBtn) {
-        confirmBtn.className = `trade-btn ${currentSide}`;
-        confirmBtn.style.width = "100%";
-        confirmBtn.textContent = currentSide === "buy" ? "Place Buy Order" : "Place Sell Order & Lock Escrow";
-      }
+      confirmBtn.className = `trade-btn ${currentSide}`;
+      confirmBtn.style.width = "100%";
+      confirmBtn.textContent = currentSide === "buy" ? "Place Buy Order" : "Place Sell Order & Lock Escrow";
 
       clearInterval(timerInterval);
       let left = 15 * 60;
       const timerEl = byId("mTimer");
       const tick = () => {
-        if (timerEl) {
-          timerEl.textContent = `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
-        }
+        timerEl.textContent = `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
         if (left-- <= 0) clearInterval(timerInterval);
       };
       tick();
       timerInterval = setInterval(tick, 1000);
 
-      byId("orderModal")?.classList.add("open");
+      byId("orderModal").classList.add("open");
     }
 
     function bindEvents() {
-      byId("orderAmountInput")?.addEventListener("input", (e) => {
+      byId("orderAmountInput").addEventListener("input", (e) => {
         if (!selectedOffer) return;
         const val = Number(e.target.value || 0);
         const rate = getEffectiveRate(selectedOffer.asset, currentSide);
-        const receiveEl = byId("mReceive");
-        if (!receiveEl) return;
-        receiveEl.textContent = currentSide === "buy"
+        byId("mReceive").textContent = currentSide === "buy"
           ? `${(val / rate).toFixed(4)} ${selectedOffer.asset}`
           : `₹${(val * rate).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
       });
 
-      byId("confirmOrderBtn")?.addEventListener("click", async () => {
+      byId("confirmOrderBtn").addEventListener("click", async () => {
         if (!selectedOffer) return;
-        const val = Number(byId("orderAmountInput")?.value || 0);
+        const val = Number(byId("orderAmountInput").value || 0);
         if (val <= 0) return alert("Enter a valid amount.");
 
         const rate = getEffectiveRate(selectedOffer.asset, currentSide);
-        const orderData = {
-          uid: currentUser ? currentUser.uid : "demo",
-          side: currentSide,
-          asset: selectedOffer.asset,
-          merchantId: selectedOffer.id,
-          merchantName: selectedOffer.name,
-          rate,
-          fiatAmount: currentSide === "buy" ? val : val * rate,
-          cryptoAmount: currentSide === "buy" ? val / rate : val,
-          paymentMethod: byId("orderPaymentMethod")?.value || "UPI",
-          status: "ESCROW_LOCKED",
-          createdAt: Date.now()
-        };
+        const paymentMethod = byId("orderPaymentMethod").value || "UPI";
 
-        if (db && currentUser && window.__fbOrderWriter) {
-          await window.__fbOrderWriter(orderData);
+        if (db && currentUser) {
+          try {
+            if (currentSide === "sell") {
+              await apiPost("/api/p2p/create-sell-order", {
+                asset: selectedOffer.asset,
+                merchantId: selectedOffer.id,
+                merchantName: selectedOffer.name,
+                rate,
+                cryptoAmount: val,
+                paymentMethod
+              });
+            } else if (window.__fbOrderWriter) {
+              await window.__fbOrderWriter({
+                uid: currentUser.uid,
+                side: "buy",
+                asset: selectedOffer.asset,
+                merchantId: selectedOffer.id,
+                merchantName: selectedOffer.name,
+                rate,
+                fiatAmount: val,
+                cryptoAmount: val / rate,
+                paymentMethod,
+                status: "ESCROW_LOCKED",
+                createdAt: Date.now()
+              });
+            }
+          } catch (err) {
+            return alert(err.message || "Order failed");
+          }
         } else {
-          localOrders.unshift({ id: `local_${Date.now()}`, ...orderData });
+          localOrders.unshift({
+            id: `local_${Date.now()}`,
+            uid: "demo",
+            side: currentSide,
+            asset: selectedOffer.asset,
+            merchantId: selectedOffer.id,
+            merchantName: selectedOffer.name,
+            rate,
+            fiatAmount: currentSide === "buy" ? val : val * rate,
+            cryptoAmount: currentSide === "buy" ? val / rate : val,
+            paymentMethod,
+            status: "ESCROW_LOCKED",
+            createdAt: Date.now()
+          });
           renderOrders(localOrders);
         }
 
-        byId("orderModal")?.classList.remove("open");
+        byId("orderModal").classList.remove("open");
         clearInterval(timerInterval);
       });
 
-      byId("closeModalBtn")?.addEventListener("click", () => {
-        byId("orderModal")?.classList.remove("open");
+      byId("closeModalBtn").addEventListener("click", () => {
+        byId("orderModal").classList.remove("open");
         clearInterval(timerInterval);
       });
 
-      byId("copyAddrBtn")?.addEventListener("click", () => {
+      byId("copyAddrBtn").addEventListener("click", () => {
         const input = byId("bep20Address");
         const status = byId("depositStatus");
-        if (!input) return;
-        const text = input.value;
         if (navigator.clipboard && window.isSecureContext) {
-          navigator.clipboard.writeText(text).then(() => {
-            if (status) status.textContent = "Address copied to clipboard.";
+          navigator.clipboard.writeText(input.value).then(() => {
+            status.textContent = "Address copied to clipboard.";
           }).catch(() => {
             input.select();
             document.execCommand("copy");
-            if (status) status.textContent = "Address copied.";
+            status.textContent = "Address copied.";
           });
         } else {
           input.select();
           document.execCommand("copy");
-          if (status) status.textContent = "Address copied.";
+          status.textContent = "Address copied.";
         }
       });
 
-      byId("verifyDepositBtn")?.addEventListener("click", async () => {
+      byId("verifyDepositBtn").addEventListener("click", async () => {
         const statusEl = byId("depositStatus");
-        const txHash = (byId("txHashInput")?.value || "").trim();
-        if (!txHash.startsWith("0x") || txHash.length < 20) {
-          if (statusEl) statusEl.textContent = "Enter a valid BEP-20 transaction hash starting with 0x.";
+        const txHash = (byId("txHashInput").value || "").trim();
+        if (!/^0x[a-fA-F0-9]{64}$/.test(txHash)) {
+          statusEl.textContent = "Enter a valid 66-character BEP-20 TxHash starting with 0x.";
           return;
         }
         if (!currentUser) {
-          if (statusEl) statusEl.textContent = "Demo mode: connect Firebase & sign in to verify on-chain deposits.";
+          statusEl.textContent = "Sign in first to verify on-chain deposits.";
           return;
         }
-        if (statusEl) statusEl.textContent = "Verifying transaction on BSC...";
+        statusEl.textContent = "Verifying transaction on BSC...";
         try {
-          const idToken = await currentUser.getIdToken();
-          const res = await fetch(`${BACKEND_URL}/api/crypto/verify-deposit`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${idToken}` },
-            body: JSON.stringify({ txHash })
-          });
-          const result = await res.json();
-          if (statusEl) {
-            statusEl.textContent = res.ok
-              ? `Verified! Credited ${result.creditedAmount || ""} USDT.`
-              : (result.error || "Verification failed.");
-          }
-        } catch {
-          if (statusEl) statusEl.textContent = "Could not reach verification server.";
+          const result = await apiPost("/api/crypto/verify-deposit", { txHash });
+          statusEl.textContent = `Verified! Credited ${result.creditedAmount || ""} USDT.`;
+        } catch (err) {
+          statusEl.textContent = err.message || "Verification failed.";
         }
       });
 
@@ -605,25 +645,25 @@
         });
       });
 
-      byId("paymentFilter")?.addEventListener("change", (e) => {
+      byId("paymentFilter").addEventListener("change", (e) => {
         currentFilter = e.target.value;
         renderOffers();
       });
     }
 
-    async function initFirebaseIfConfigured() {
-      const configured = firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR_");
-      if (!configured) return;
+    async function initFirebase() {
+      const addrEl = byId("bep20Address");
+      const authBtn = byId("authBtn");
 
       try {
-        const [{ initializeApp }, { getAuth, onAuthStateChanged }, dbMod] = await Promise.all([
+        const [{ initializeApp, getApps }, authMod, dbMod] = await Promise.all([
           import("https://cdnjs.cloudflare.com/ajax/libs/firebase/13.5.1/firebase-app.js"),
           import("https://cdnjs.cloudflare.com/ajax/libs/firebase/13.5.1/firebase-auth.js"),
           import("https://cdnjs.cloudflare.com/ajax/libs/firebase/13.5.1/firebase-database.js")
         ]);
 
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
+        const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+        const auth = authMod.getAuth(app);
         db = dbMod.getDatabase(app);
         fbRef = dbMod.ref;
         fbUpdate = dbMod.update;
@@ -633,13 +673,35 @@
           await dbMod.set(orderRef, { ...orderData, createdAt: dbMod.serverTimestamp() });
         };
 
-        onAuthStateChanged(auth, (user) => {
+        authBtn.addEventListener("click", async () => {
+          if (currentUser) {
+            await authMod.signOut(auth);
+            location.reload();
+          } else {
+            const email = prompt("Payx Email:");
+            const pass = prompt("Password:");
+            if (!email || !pass) return;
+            try {
+              await authMod.signInWithEmailAndPassword(auth, email.trim(), pass);
+            } catch (err) {
+              alert(err.message || "Sign-in failed");
+            }
+          }
+        });
+
+        authMod.onAuthStateChanged(auth, (user) => {
           currentUser = user;
-          if (!user) return;
+          authBtn.textContent = user ? "Sign Out" : "Sign In";
+
+          if (!user) {
+            addrEl.value = "Sign in to load live BEP-20 address";
+            return;
+          }
+
           dbMod.onValue(dbMod.ref(db, `users/${user.uid}/usdtBalance`), (snap) => {
-            const balEl = byId("userBalance");
-            if (balEl) balEl.textContent = `${Number(snap.val() || 0).toFixed(2)} USDT`;
+            byId("userBalance").textContent = `${Number(snap.val() || 0).toFixed(2)} USDT`;
           });
+
           dbMod.onValue(dbMod.ref(db, "p2p_orders"), (snap) => {
             const data = snap.val() || {};
             const myOrders = Object.entries(data)
@@ -651,18 +713,18 @@
         });
 
         dbMod.onValue(dbMod.ref(db, "config/bep20DepositAddress"), (snap) => {
-          const addrEl = byId("bep20Address");
-          if (addrEl) addrEl.value = snap.val() || "Not configured in Firebase";
+          if (snap.val()) addrEl.value = snap.val();
         });
       } catch (err) {
-        console.error("Firebase init skipped:", err);
+        console.error("Firebase init failed:", err);
+        addrEl.value = "Firebase init error — check console";
       }
     }
 
     document.addEventListener("DOMContentLoaded", () => {
       bindEvents();
       renderOffers();
-      initFirebaseIfConfigured();
+      initFirebase();
     });
   </script>
 </body>
